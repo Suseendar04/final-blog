@@ -4,7 +4,10 @@ psycopg2-binary
 python-dotenv
 python-jose
 passlib[bcrypt]
-python-dotenv
 python-multipart
+pinecone
+groq
+scikit-learn
+numpy
 
 

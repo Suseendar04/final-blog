@@ -1,24 +1,31 @@
-import { useParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import Cookies from 'js-cookie';
 import { useEffect, useState } from 'react';
+import Header from '../components/Header.jsx';
+import CreateBlogModal from '../components/CreateBlogModal.jsx';
+import { Button } from '@/components/ui/button';
+import img2 from "../assets/bg-11-full.jpg";
 
 const BlogDetailPage = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [blog, setBlog] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+
+  const fetchBlog = async () => {
+    try {
+      const response = await axios.get(`http://localhost:8000/blogs/${id}`);
+      setBlog(response.data);
+      setLoading(false);
+    } catch (err) {
+      console.error("Error fetching blog:", err);
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchBlog = async () => {
-      try {
-        const res = await axios.get(`http://localhost:8000/blogs/${id}`);
-        setBlog(res.data);
-      } catch (err) {
-        console.error("Blog not found:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchBlog();
   }, [id]);
 
@@ -36,26 +43,86 @@ const BlogDetailPage = () => {
     );
   }
 
+  const handleDelete = async () => {
+    if (!window.confirm("Are you sure you want to delete this blog?")) return;
+    const token = Cookies.get("token");
+    try {
+      await axios.patch(`http://localhost:8000/blogs/${id}/delete`, {}, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      alert("Blog deleted successfully.");
+      navigate("/");
+    } catch (err) {
+      alert("Failed to delete blog.");
+      console.error("Delete error:", err);
+    }
+  };
+
+  const handleUpdate = () => {
+    setShowUpdateModal(true);
+  };
+
+  const handleUpdateComplete = () => {
+    setShowUpdateModal(false);
+    // Refresh the blog data
+    fetchBlog();
+  };
+
   return (
-    <div className="min-h-screen bg-[url('/blog.jpg')] bg-cover bg-center">
-      <div className="max-w-3xl mx-auto bg-white dark:bg-[#1a1a1a] p-8 rounded-lg shadow-lg border border-gray-200 dark:border-gray-700">
-        {blog.image_url && (
-          <img
-            src={`http://localhost:8000${blog.image_url}`}
-            alt="blog"
-            className="rounded-md mb-6 max-h-[400px] w-full object-cover"
-          />
-        )}
-        <h1 className="text-4xl font-bold mb-4 text-gray-900 dark:text-white">
-          {blog.title}
-        </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 italic">
-          Posted on {new Date(blog.created_at).toLocaleString()}
-        </p>
-        <div className="text-lg leading-relaxed whitespace-pre-wrap text-gray-800 dark:text-gray-200">
-          {blog.content}
+    <div
+      className="min-h-screen bg-cover bg-center bg-fixed flex flex-col"
+      style={{ backgroundImage: `url(${img2})` }}
+    >
+      {/* Header */}
+      <Header />
+      
+      {/* Blog Detail Content */}
+      <div className="flex-1 flex items-center justify-center p-8">
+        <div className="max-w-3xl w-full bg-white bg-opacity-80 p-8 rounded-lg shadow-lg border border-gray-200">
+          {blog.image_url && (
+            <img
+              src={`http://localhost:8000${blog.image_url}`}
+              alt="blog"
+              className="rounded-md mb-6 max-h-[400px] w-full object-cover"
+            />
+          )}
+          <h1 className="text-4xl font-bold mb-4 text-gray-900">
+            {blog.title}
+          </h1>
+          <p className="text-sm text-gray-500 mb-6 italic">
+            Posted on {new Date(blog.created_at).toLocaleString()}
+          </p>
+          <div className="text-lg leading-relaxed whitespace-pre-wrap text-gray-800 mb-8">
+            {blog.content}
+          </div>
+          <div className="flex gap-4 mt-6">
+            <Button
+              onClick={handleUpdate}
+              variant="destructive"
+              className="bg-blue-600 hover:bg-blue-700 text-white shadow-lg flex-1 sm:flex-none"
+            >
+              Update Blog
+            </Button>
+            <Button
+              onClick={handleDelete}
+              variant="destructive"
+              className="bg-red-600 hover:bg-red-700 text-white shadow-lg flex-1 sm:flex-none"
+            >
+              Delete Blog
+            </Button>
+          </div>
         </div>
       </div>
+      
+      <CreateBlogModal
+        isUpdate={true}
+        blogData={blog}
+        onUpdate={handleUpdateComplete}
+        open={showUpdateModal}
+        setOpen={setShowUpdateModal}
+      />
     </div>
   );
 };

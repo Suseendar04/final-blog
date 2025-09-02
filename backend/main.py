@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, Form, File, UploadFile
+from fastapi import FastAPI, HTTPException, Depends, Form, File, UploadFile, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.responses import JSONResponse
@@ -7,6 +7,14 @@ from create_blog_modal import BlogCreate, BlogOut
 from user_models import UserCreate, UserLogin
 from auth_utils import hash_password, verify_password, create_access_token, decode_token
 from db_function import get_connection
+from rag_utils import (
+    search_relevant_blogs, 
+    get_blog_content_from_db, 
+    generate_chatbot_response, 
+    upsert_blog_to_pinecone,
+    sync_all_blogs_to_pinecone,
+    create_pinecone_index
+)
 from uuid import uuid4
 from datetime import datetime
 import uvicorn
@@ -66,6 +74,11 @@ def login(user: UserLogin):
     token = create_access_token({"sub": user.username})
     return {"access_token": token, "token_type": "bearer"}
 
+@app.post("/logout")
+def logout(username: str = Depends(get_current_user)):
+    """Logout endpoint - token invalidation happens on frontend"""
+    return {"message": "Successfully logged out"}
+
 @app.post("/blogs", response_model=BlogOut)
 def create_blog(
     title: str = Form(...),
@@ -87,17 +100,26 @@ def create_blog(
 
         image_url = f"/static/images/{image_filename}"
 
+    blog_id = str(uuid4())
     conn = get_connection()
     cur = conn.cursor()
     cur.execute("""
         INSERT INTO blogs (id, title, content, image_url, created_at)
         VALUES (%s, %s, %s, %s, %s)
         RETURNING id, title, content, image_url, created_at, is_deleted;
-    """, (str(uuid4()), title, content, image_url, datetime.utcnow()))
+    """, (blog_id, title, content, image_url, datetime.utcnow()))
     result = cur.fetchone()
     conn.commit()
     cur.close()
     conn.close()
+    
+    # Auto-sync to Pinecone
+    try:
+        upsert_blog_to_pinecone(blog_id, title, content)
+        print(f"Blog {blog_id} synced to Pinecone")
+    except Exception as e:
+        print(f"Failed to sync blog to Pinecone: {e}")
+    
     return {
         "id": result[0],
         "title": result[1],
@@ -231,6 +253,76 @@ def restore_blog(blog_id: str):
         "created_at": result[4].isoformat(),
         "is_deleted": result[5]
     }
+
+# Chatbot endpoints
+@app.post("/chatbot/query")
+async def chatbot_query(request: Request):
+    """Handle chatbot queries using RAG"""
+    try:
+        print("[DEBUG] Chatbot endpoint called")
+        data = await request.json()
+        query = data.get("query", "").strip()
+        print(f"[DEBUG] Query received: {query}")
+        
+        if not query:
+            raise HTTPException(status_code=400, detail="Query cannot be empty")
+        
+        
+        # Search for relevant blogs
+        print("[DEBUG] Searching for relevant blogs...")
+        relevant_blogs = search_relevant_blogs(query, top_k=3)
+        print(f"[DEBUG] Found {len(relevant_blogs) if relevant_blogs else 0} relevant blogs")
+        
+        if relevant_blogs:
+            # Extract blog content from search results
+            context_blogs = []
+            for match in relevant_blogs:
+                # Use the metadata content directly (now includes full content)
+                context_blogs.append({
+                    'title': match['metadata']['title'],
+                    'content': match['metadata']['content'],
+                    'id': match['id']
+                })
+            
+            print("[DEBUG] Generating response with context...")
+            # Generate response
+            response = generate_chatbot_response(query, context_blogs)
+        else:
+            print("[DEBUG] Generating response without context...")
+            # If no relevant blogs found, still try to generate a helpful response
+            response = generate_chatbot_response(query, [])
+        
+        print(f"[DEBUG] Final response: {response[:100]}...")
+        return {"response": response}
+    
+    except Exception as e:
+        print(f"[ERROR] Chatbot query error: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"response": "I'm sorry, I couldn't process your request at the moment. Please try again."}
+
+@app.post("/chatbot/sync")
+async def sync_blogs():
+    """Sync all blogs to Pinecone (run this once to initialize)"""
+    try:
+        success = sync_all_blogs_to_pinecone()
+        if success:
+            return {"message": "Successfully synced blogs to Pinecone"}
+        else:
+            raise HTTPException(status_code=500, detail="Failed to sync blogs")
+    except Exception as e:
+        print(f"Sync error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to sync blogs")
+
+@app.get("/chatbot/health")
+async def chatbot_health():
+    """Check if chatbot services are working"""
+    try:
+        # Try to create/access index
+        create_pinecone_index()
+        return {"status": "healthy", "message": "Chatbot services are operational"}
+    except Exception as e:
+        return {"status": "unhealthy", "message": f"Error: {str(e)}"}
 
 if __name__ == "__main__":
     uvicorn.run("main:app", port=8000, reload=True)

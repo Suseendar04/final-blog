@@ -8,6 +8,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import Cookies from "js-cookie";
 
 export default function Login() {
   const [username, setUsername] = useState("");
@@ -25,9 +26,15 @@ export default function Login() {
       console.log("Login response:", res.data);
 
       if (res.data.access_token) {
-        localStorage.setItem("token", res.data.access_token);
-        alert("Login successful!");
-        window.location.href = "/";
+        // Store token in cookies
+        Cookies.set("token", res.data.access_token, { expires: 1 });
+        
+        console.log("Login successful, token stored");
+        
+        // Small delay to ensure cookie is set, then navigate
+        setTimeout(() => {
+          navigate("/");
+        }, 100);
       } else {
         alert("Login failed. No token received.");
       }
@@ -39,9 +46,13 @@ export default function Login() {
 
   return (
     <div
-      className="bg-[url('/blog.jpg')] bg-cover bg-center min-h-screen flex items-center justify-center"
+      className="bg-[url('/blog.jpg')] bg-cover bg-center min-h-screen flex flex-col"
     >
-      <Card className="w-full max-w-sm bg-white border border-gray-300 shadow-2xl">
+      <div className="w-full text-center mt-12 mb-6">
+        <span className="text-white font-bold text-5xl drop-shadow-lg">BLOGGER</span>
+      </div>
+  <div className="flex-1 flex items-center justify-center mt-4">
+        <Card className="w-full max-w-sm bg-white border border-gray-300 shadow-2xl">
         <CardHeader>
           <CardTitle>Welcome back</CardTitle>
           <CardDescription>Login to access your blog dashboard</CardDescription>
@@ -78,7 +89,8 @@ export default function Login() {
             Sign Up
           </Button>
         </CardFooter>
-      </Card>
+        </Card>
+      </div>
     </div>
   );
 }
